@@ -24,11 +24,14 @@ interface GameRoom {
   grid: Cell[];
   started: boolean;
   winner: Player | null;
+  turnTimeLimit?: number;
+  spectators?: string[];
 }
 
-const gameRooms = new Map<string, GameRoom>();
 const clientRooms = new Map<WebSocket, string>();
 const clientPlayers = new Map<WebSocket, string>();
+const clientIsSpectator = new Map<WebSocket, boolean>();
+const turnTimers = new Map<string, NodeJS.Timeout>();
 
 const SYMBOLS = ['X', 'O', '△', '☆', '●', '■'];
 const COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
@@ -82,6 +85,78 @@ function broadcastToRoom(roomCode: string, message: any) {
   });
 }
 
+async function loadRoomFromDb(code: string): Promise<GameRoom | null> {
+  const dbRoom = await storage.getGameRoom(code);
+  if (!dbRoom) return null;
+
+  return {
+    code: dbRoom.code,
+    players: dbRoom.players,
+    currentPlayerIndex: dbRoom.currentPlayerIndex,
+    grid: dbRoom.grid,
+    started: dbRoom.started,
+    winner: dbRoom.winner,
+    turnTimeLimit: dbRoom.turnTimeLimit || 60,
+    spectators: []
+  };
+}
+
+async function saveRoomToDb(room: GameRoom): Promise<void> {
+  const existing = await storage.getGameRoom(room.code);
+  
+  if (existing) {
+    await storage.updateGameRoom(room.code, {
+      players: room.players,
+      currentPlayerIndex: room.currentPlayerIndex,
+      grid: room.grid,
+      started: room.started,
+      winner: room.winner,
+      turnTimeLimit: room.turnTimeLimit
+    });
+  } else {
+    await storage.createGameRoom({
+      code: room.code,
+      players: room.players,
+      currentPlayerIndex: room.currentPlayerIndex,
+      grid: room.grid,
+      started: room.started,
+      winner: room.winner,
+      turnTimeLimit: room.turnTimeLimit || 60
+    });
+  }
+}
+
+function startTurnTimer(roomCode: string, room: GameRoom) {
+  clearTurnTimer(roomCode);
+  
+  const timeLimit = (room.turnTimeLimit || 60) * 1000;
+  
+  const timer = setTimeout(async () => {
+    const currentRoom = await loadRoomFromDb(roomCode);
+    if (!currentRoom || currentRoom.winner || !currentRoom.started) return;
+
+    currentRoom.currentPlayerIndex = (currentRoom.currentPlayerIndex + 1) % currentRoom.players.length;
+    await saveRoomToDb(currentRoom);
+
+    broadcastToRoom(roomCode, {
+      type: 'gameState',
+      room: currentRoom
+    });
+
+    startTurnTimer(roomCode, currentRoom);
+  }, timeLimit);
+
+  turnTimers.set(roomCode, timer);
+}
+
+function clearTurnTimer(roomCode: string) {
+  const timer = turnTimers.get(roomCode);
+  if (timer) {
+    clearTimeout(timer);
+    turnTimers.delete(roomCode);
+  }
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
   const wss = new WebSocketServer({ noServer: true });
@@ -97,7 +172,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   wss.on('connection', (ws: WebSocket) => {
     console.log('Game client connected');
 
-    ws.on('message', (data: Buffer) => {
+    ws.on('message', async (data: Buffer) => {
       try {
         const message = JSON.parse(data.toString());
 
@@ -106,6 +181,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const roomCode = generateRoomCode();
             const playerId = message.playerId;
             const playerName = message.playerName || 'Player 1';
+            const turnTimeLimit = message.turnTimeLimit || 60;
 
             const player: Player = {
               id: playerId,
@@ -121,12 +197,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
               currentPlayerIndex: 0,
               grid: [],
               started: false,
-              winner: null
+              winner: null,
+              turnTimeLimit,
+              spectators: []
             };
 
-            gameRooms.set(roomCode, room);
+            await saveRoomToDb(room);
             clientRooms.set(ws, roomCode);
             clientPlayers.set(ws, playerId);
+            clientIsSpectator.set(ws, false);
 
             ws.send(JSON.stringify({
               type: 'roomCreated',
@@ -139,7 +218,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           case 'joinRoom': {
             const roomCode = message.roomCode.toUpperCase();
-            const room = gameRooms.get(roomCode);
+            const room = await loadRoomFromDb(roomCode);
 
             if (!room) {
               ws.send(JSON.stringify({
@@ -149,49 +228,77 @@ export async function registerRoutes(app: Express): Promise<Server> {
               break;
             }
 
-            if (room.players.length >= 6) {
-              ws.send(JSON.stringify({
-                type: 'error',
-                message: 'Room is full'
-              }));
-              break;
-            }
-
-            if (room.started) {
-              ws.send(JSON.stringify({
-                type: 'error',
-                message: 'Game already started'
-              }));
-              break;
-            }
-
             const playerId = message.playerId;
             const playerName = message.playerName || `Player ${room.players.length + 1}`;
-            const playerIndex = room.players.length;
+            const asSpectator = message.asSpectator || false;
 
-            const player: Player = {
-              id: playerId,
-              name: playerName,
-              symbol: SYMBOLS[playerIndex],
-              color: COLORS[playerIndex],
-              score: 0
-            };
+            if (asSpectator) {
+              clientRooms.set(ws, roomCode);
+              clientPlayers.set(ws, playerId);
+              clientIsSpectator.set(ws, true);
 
-            room.players.push(player);
-            clientRooms.set(ws, roomCode);
-            clientPlayers.set(ws, playerId);
+              const chatHistory = await storage.getChatMessages(roomCode);
 
-            ws.send(JSON.stringify({
-              type: 'roomJoined',
-              roomCode,
-              player,
-              room
-            }));
+              ws.send(JSON.stringify({
+                type: 'spectatorJoined',
+                roomCode,
+                room,
+                chatHistory
+              }));
 
-            broadcastToRoom(roomCode, {
-              type: 'gameState',
-              room
-            });
+              broadcastToRoom(roomCode, {
+                type: 'gameState',
+                room
+              });
+            } else {
+              if (room.players.length >= 6) {
+                ws.send(JSON.stringify({
+                  type: 'error',
+                  message: 'Room is full'
+                }));
+                break;
+              }
+
+              if (room.started) {
+                ws.send(JSON.stringify({
+                  type: 'error',
+                  message: 'Game already started'
+                }));
+                break;
+              }
+
+              const playerIndex = room.players.length;
+
+              const player: Player = {
+                id: playerId,
+                name: playerName,
+                symbol: SYMBOLS[playerIndex],
+                color: COLORS[playerIndex],
+                score: 0
+              };
+
+              room.players.push(player);
+              await saveRoomToDb(room);
+
+              clientRooms.set(ws, roomCode);
+              clientPlayers.set(ws, playerId);
+              clientIsSpectator.set(ws, false);
+
+              const chatHistory = await storage.getChatMessages(roomCode);
+
+              ws.send(JSON.stringify({
+                type: 'roomJoined',
+                roomCode,
+                player,
+                room,
+                chatHistory
+              }));
+
+              broadcastToRoom(roomCode, {
+                type: 'gameState',
+                room
+              });
+            }
             break;
           }
 
@@ -199,7 +306,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const roomCode = clientRooms.get(ws);
             if (!roomCode) break;
 
-            const room = gameRooms.get(roomCode);
+            const room = await loadRoomFromDb(roomCode);
             if (!room) break;
 
             if (room.players.length < 2) {
@@ -211,6 +318,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
 
             room.started = true;
+            await saveRoomToDb(room);
+
+            startTurnTimer(roomCode, room);
+
             broadcastToRoom(roomCode, {
               type: 'gameState',
               room
@@ -222,7 +333,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const roomCode = clientRooms.get(ws);
             if (!roomCode) break;
 
-            const room = gameRooms.get(roomCode);
+            const room = await loadRoomFromDb(roomCode);
             if (!room || !room.started || room.winner) break;
 
             const { row, col, playerId } = message;
@@ -247,14 +358,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
             room.grid.push({ row, col, playerId });
 
+            const moves = await storage.getGameMoves(roomCode);
+            await storage.addGameMove({
+              roomCode,
+              playerId,
+              playerName: currentPlayer.name,
+              row,
+              col,
+              moveNumber: moves.length + 1
+            });
+
             const squaresCount = checkForSquares(room.grid, playerId);
             currentPlayer.score = squaresCount;
 
             if (squaresCount > 0) {
               room.winner = currentPlayer;
+              clearTurnTimer(roomCode);
             } else {
               room.currentPlayerIndex = (room.currentPlayerIndex + 1) % room.players.length;
+              startTurnTimer(roomCode, room);
             }
+
+            await saveRoomToDb(room);
 
             broadcastToRoom(roomCode, {
               type: 'gameState',
@@ -267,7 +392,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const roomCode = clientRooms.get(ws);
             if (!roomCode) break;
 
-            const room = gameRooms.get(roomCode);
+            const room = await loadRoomFromDb(roomCode);
             if (!room) break;
 
             room.grid = [];
@@ -276,10 +401,63 @@ export async function registerRoutes(app: Express): Promise<Server> {
             room.started = true;
             room.players.forEach(p => p.score = 0);
 
+            await saveRoomToDb(room);
+            clearTurnTimer(roomCode);
+            startTurnTimer(roomCode, room);
+
             broadcastToRoom(roomCode, {
               type: 'gameState',
               room
             });
+            break;
+          }
+
+          case 'sendChat': {
+            const roomCode = clientRooms.get(ws);
+            const playerId = clientPlayers.get(ws);
+            if (!roomCode || !playerId) break;
+
+            const room = await loadRoomFromDb(roomCode);
+            if (!room) break;
+
+            const isSpectator = clientIsSpectator.get(ws) || false;
+            let playerName = 'Unknown';
+            
+            if (isSpectator) {
+              playerName = `Spectator ${playerId.substring(0, 4)}`;
+            } else {
+              const player = room.players.find(p => p.id === playerId);
+              if (player) playerName = player.name;
+            }
+
+            const chatMessage = await storage.addChatMessage({
+              roomCode,
+              playerId,
+              playerName,
+              message: message.message
+            });
+
+            broadcastToRoom(roomCode, {
+              type: 'chatMessage',
+              message: {
+                id: chatMessage.id,
+                playerName: chatMessage.playerName,
+                message: chatMessage.message,
+                timestamp: chatMessage.timestamp
+              }
+            });
+            break;
+          }
+
+          case 'requestHistory': {
+            const roomCode = message.roomCode.toUpperCase();
+            const moves = await storage.getGameMoves(roomCode);
+
+            ws.send(JSON.stringify({
+              type: 'gameHistory',
+              roomCode,
+              moves
+            }));
             break;
           }
         }
@@ -288,46 +466,54 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     });
 
-    ws.on('close', () => {
+    ws.on('close', async () => {
       const roomCode = clientRooms.get(ws);
       const disconnectedPlayerId = clientPlayers.get(ws);
+      const wasSpectator = clientIsSpectator.get(ws) || false;
       
       if (roomCode && disconnectedPlayerId) {
         clientRooms.delete(ws);
         clientPlayers.delete(ws);
+        clientIsSpectator.delete(ws);
         console.log(`Client disconnected from room ${roomCode}`);
 
-        const room = gameRooms.get(roomCode);
-        if (room) {
-          const disconnectedPlayerIndex = room.players.findIndex(p => p.id === disconnectedPlayerId);
+        if (!wasSpectator) {
+          const room = await loadRoomFromDb(roomCode);
+          if (room) {
+            const disconnectedPlayerIndex = room.players.findIndex(p => p.id === disconnectedPlayerId);
 
-          if (disconnectedPlayerIndex !== -1) {
-            const disconnectedPlayer = room.players[disconnectedPlayerIndex];
-            room.players.splice(disconnectedPlayerIndex, 1);
+            if (disconnectedPlayerIndex !== -1) {
+              const disconnectedPlayer = room.players[disconnectedPlayerIndex];
+              room.players.splice(disconnectedPlayerIndex, 1);
 
-            if (room.currentPlayerIndex > disconnectedPlayerIndex) {
-              room.currentPlayerIndex--;
-            }
+              if (room.currentPlayerIndex > disconnectedPlayerIndex) {
+                room.currentPlayerIndex--;
+              }
 
-            if (room.players.length > 0 && room.currentPlayerIndex >= room.players.length) {
-              room.currentPlayerIndex = 0;
-            }
+              if (room.players.length > 0 && room.currentPlayerIndex >= room.players.length) {
+                room.currentPlayerIndex = 0;
+              }
 
-            if (room.players.length < 2 && room.started) {
-              room.started = false;
-              room.winner = null;
-            }
+              if (room.players.length < 2 && room.started) {
+                room.started = false;
+                room.winner = null;
+                clearTurnTimer(roomCode);
+              }
 
-            console.log(`Player ${disconnectedPlayer.name} removed from room ${roomCode}`);
+              console.log(`Player ${disconnectedPlayer.name} removed from room ${roomCode}`);
 
-            broadcastToRoom(roomCode, {
-              type: 'gameState',
-              room
-            });
-
-            if (room.players.length === 0) {
-              gameRooms.delete(roomCode);
-              console.log(`Room ${roomCode} deleted (empty)`);
+              if (room.players.length === 0) {
+                await storage.deleteGameRoom(roomCode);
+                clearTurnTimer(roomCode);
+                console.log(`Room ${roomCode} deleted (empty)`);
+              } else {
+                await saveRoomToDb(room);
+                
+                broadcastToRoom(roomCode, {
+                  type: 'gameState',
+                  room
+                });
+              }
             }
           }
         }

@@ -9,6 +9,8 @@ export function Menu() {
   const [playerName, setPlayerName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [isConnecting, setIsConnecting] = useState(false);
+  const [turnTimeLimit, setTurnTimeLimit] = useState(60);
+  const [joinAsSpectator, setJoinAsSpectator] = useState(false);
 
   const connectWebSocket = (onOpen: (ws: WebSocket) => void) => {
     setIsConnecting(true);
@@ -60,7 +62,8 @@ export function Menu() {
       ws.send(JSON.stringify({
         type: 'createRoom',
         playerId,
-        playerName: name
+        playerName: name,
+        turnTimeLimit
       }));
     });
   };
@@ -84,6 +87,13 @@ export function Menu() {
           }
           setPhase('lobby');
           setIsConnecting(false);
+        } else if (message.type === 'spectatorJoined') {
+          setRoomCode(message.roomCode);
+          if (message.room) {
+            setRoom(message.room);
+          }
+          setPhase('playing');
+          setIsConnecting(false);
         } else if (message.type === 'error') {
           setError(message.message);
           setIsConnecting(false);
@@ -94,7 +104,8 @@ export function Menu() {
         type: 'joinRoom',
         roomCode: joinCode,
         playerId,
-        playerName: name
+        playerName: name,
+        asSpectator: joinAsSpectator
       }));
     });
   };
@@ -118,6 +129,18 @@ export function Menu() {
               onChange={(e) => setPlayerName(e.target.value)}
               disabled={isConnecting}
               maxLength={20}
+            />
+          </div>
+
+          <div>
+            <label className="text-sm font-medium mb-2 block">Turn Time Limit (seconds)</label>
+            <Input
+              type="number"
+              min="10"
+              max="300"
+              value={turnTimeLimit}
+              onChange={(e) => setTurnTimeLimit(Number(e.target.value))}
+              disabled={isConnecting}
             />
           </div>
 
@@ -151,6 +174,18 @@ export function Menu() {
               disabled={isConnecting}
               maxLength={6}
             />
+          </div>
+
+          <div className="flex items-center space-x-2">
+            <input
+              type="checkbox"
+              id="spectator"
+              checked={joinAsSpectator}
+              onChange={(e) => setJoinAsSpectator(e.target.checked)}
+              disabled={isConnecting}
+              className="rounded"
+            />
+            <label htmlFor="spectator" className="text-sm">Join as spectator</label>
           </div>
 
           <Button 

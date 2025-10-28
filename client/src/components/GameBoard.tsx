@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useGame } from '@/lib/stores/useGame';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Trophy, RotateCcw } from 'lucide-react';
+import { Trophy, RotateCcw, Clock } from 'lucide-react';
+import { Chat } from './Chat';
 
 const GRID_SIZE = 15;
 
@@ -120,8 +121,8 @@ export function GameBoard() {
           </Card>
         </div>
 
-        <div className="w-full lg:w-80 space-y-4">
-          <Card className="p-4 bg-white/95 backdrop-blur">
+        <div className="w-full lg:w-80 space-y-4 flex flex-col max-h-[calc(100vh-2rem)]">
+          <Card className="p-4 bg-white/95 backdrop-blur flex-shrink-0">
             <h2 className="text-xl font-bold mb-3 flex items-center gap-2">
               <Trophy className="h-5 w-5" />
               Players
@@ -196,8 +197,12 @@ export function GameBoard() {
             </Card>
           )}
 
+          <div className="flex-1 min-h-0">
+            <Chat />
+          </div>
+
           <Button
-            className="w-full"
+            className="w-full flex-shrink-0"
             variant="outline"
             onClick={handleBackToMenu}
           >
