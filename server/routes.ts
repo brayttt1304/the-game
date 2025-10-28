@@ -45,6 +45,27 @@ function generateRoomCode(): string {
   return code;
 }
 
+function isAdjacentToExistingCell(row: number, col: number, grid: Cell[]): boolean {
+  if (grid.length === 0) return true;
+
+  const directions = [
+    [-1, -1], [-1, 0], [-1, 1],
+    [0, -1],           [0, 1],
+    [1, -1],  [1, 0],  [1, 1]
+  ];
+
+  for (const [dr, dc] of directions) {
+    const newRow = row + dr;
+    const newCol = col + dc;
+    
+    if (grid.some(c => c.row === newRow && c.col === newCol)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function checkForSquares(grid: Cell[], playerId: string): number {
   const cells = grid.filter(c => c.playerId === playerId);
   if (cells.length < 4) return 0;
@@ -352,6 +373,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
               ws.send(JSON.stringify({
                 type: 'error',
                 message: 'Cell already occupied'
+              }));
+              break;
+            }
+
+            if (!isAdjacentToExistingCell(row, col, room.grid)) {
+              ws.send(JSON.stringify({
+                type: 'error',
+                message: 'Symbol must be adjacent to an existing symbol'
               }));
               break;
             }

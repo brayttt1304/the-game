@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { useGame } from '@/lib/stores/useGame';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Trophy, RotateCcw, Clock } from 'lucide-react';
+import { Trophy, RotateCcw, Clock, Moon, Sun } from 'lucide-react';
 import { Chat } from './Chat';
 
 const GRID_SIZE = 15;
 
 export function GameBoard() {
-  const { room, ws, playerId, setRoom, setError, reset } = useGame();
+  const { room, ws, playerId, setRoom, setError, reset, darkMode, toggleDarkMode } = useGame();
   const [hoveredCell, setHoveredCell] = useState<{ row: number; col: number } | null>(null);
 
   useEffect(() => {
@@ -76,11 +76,41 @@ export function GameBoard() {
   const currentPlayer = room?.players[room.currentPlayerIndex];
   const isMyTurn = currentPlayer?.id === playerId;
 
+  const isValidMove = (row: number, col: number): boolean => {
+    if (!room || !isMyTurn) return false;
+
+    const cellOccupied = room.grid.some(c => c.row === row && c.col === col);
+    if (cellOccupied) return false;
+
+    if (room.grid.length === 0) return true;
+
+    const directions = [
+      [-1, -1], [-1, 0], [-1, 1],
+      [0, -1],           [0, 1],
+      [1, -1],  [1, 0],  [1, 1]
+    ];
+
+    for (const [dr, dc] of directions) {
+      const newRow = row + dr;
+      const newCol = col + dc;
+      
+      if (room.grid.some(c => c.row === newRow && c.col === newCol)) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 p-4 flex flex-col items-center justify-center gap-4">
+    <div className={`min-h-screen w-full p-4 flex flex-col items-center justify-center gap-4 transition-colors ${
+      darkMode 
+        ? 'bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900' 
+        : 'bg-gradient-to-br from-blue-200 via-purple-200 to-pink-200'
+    }`}>
       <div className="w-full max-w-6xl flex gap-4 flex-wrap lg:flex-nowrap">
         <div className="flex-1 flex items-center justify-center">
-          <Card className="p-4 bg-white/95 backdrop-blur">
+          <Card className={`p-4 backdrop-blur ${darkMode ? 'bg-slate-800/95' : 'bg-white/95'}`}>
             <div 
               className="grid gap-1 p-2"
               style={{ 
@@ -92,15 +122,26 @@ export function GameBoard() {
                 Array.from({ length: GRID_SIZE }).map((_, col) => {
                   const player = getCellContent(row, col);
                   const isHovered = hoveredCell?.row === row && hoveredCell?.col === col;
+                  const validMove = isValidMove(row, col);
                   
                   return (
                     <button
                       key={`${row}-${col}`}
                       className={`
                         aspect-square rounded border-2 transition-all
-                        ${player ? 'border-gray-300' : 'border-gray-200 hover:border-gray-400'}
-                        ${isHovered && !player && isMyTurn ? 'bg-gray-100 scale-105' : 'bg-white'}
-                        ${!player && isMyTurn ? 'cursor-pointer' : 'cursor-default'}
+                        ${player 
+                          ? (darkMode ? 'border-gray-600' : 'border-gray-300')
+                          : validMove
+                            ? (darkMode ? 'border-green-600 hover:border-green-400' : 'border-green-500 hover:border-green-600')
+                            : (darkMode ? 'border-gray-700 hover:border-gray-600' : 'border-gray-200 hover:border-gray-300')
+                        }
+                        ${isHovered && !player && validMove
+                          ? (darkMode ? 'bg-green-700 scale-105' : 'bg-green-100 scale-105') 
+                          : isHovered && !player
+                          ? (darkMode ? 'bg-gray-700' : 'bg-gray-100')
+                          : (darkMode ? 'bg-gray-800' : 'bg-white')
+                        }
+                        ${validMove ? 'cursor-pointer' : 'cursor-not-allowed'}
                         flex items-center justify-center text-xs sm:text-sm md:text-base lg:text-lg font-bold
                       `}
                       style={{
@@ -110,7 +151,7 @@ export function GameBoard() {
                       onClick={() => handleCellClick(row, col)}
                       onMouseEnter={() => setHoveredCell({ row, col })}
                       onMouseLeave={() => setHoveredCell(null)}
-                      disabled={!!player || !isMyTurn || !!room?.winner}
+                      disabled={!!player || !validMove || !!room?.winner}
                     >
                       {player && player.symbol}
                     </button>
@@ -122,7 +163,7 @@ export function GameBoard() {
         </div>
 
         <div className="w-full lg:w-80 space-y-4 flex flex-col max-h-[calc(100vh-2rem)]">
-          <Card className="p-4 bg-white/95 backdrop-blur flex-shrink-0">
+          <Card className={`p-4 backdrop-blur flex-shrink-0 ${darkMode ? 'bg-slate-800/95 text-white' : 'bg-white/95'}`}>
             <h2 className="text-xl font-bold mb-3 flex items-center gap-2">
               <Trophy className="h-5 w-5" />
               Players
@@ -212,20 +253,29 @@ export function GameBoard() {
       </div>
 
       {!room?.winner && (
-        <Card className="p-4 bg-white/95 backdrop-blur max-w-2xl w-full">
+        <Card className={`p-4 backdrop-blur max-w-2xl w-full ${darkMode ? 'bg-slate-800/95' : 'bg-white/95'}`}>
           <div className="text-center">
             {isMyTurn ? (
               <p className="text-lg font-semibold text-green-600">
                 Your turn! Click any empty cell to place your symbol.
               </p>
             ) : (
-              <p className="text-lg font-semibold text-muted-foreground">
+              <p className={`text-lg font-semibold ${darkMode ? 'text-gray-300' : 'text-muted-foreground'}`}>
                 Waiting for {currentPlayer?.name}'s move...
               </p>
             )}
           </div>
         </Card>
       )}
+
+      <Button
+        className={`fixed bottom-4 left-4 z-10 shadow-lg ${darkMode ? 'bg-yellow-500 hover:bg-yellow-600 text-black' : 'bg-slate-900 hover:bg-slate-800 text-white'}`}
+        size="icon"
+        onClick={toggleDarkMode}
+        title={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
+      >
+        {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+      </Button>
     </div>
   );
 }
