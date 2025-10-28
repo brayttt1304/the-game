@@ -142,7 +142,7 @@ export function GameBoard() {
                     style={{
                       backgroundColor: `${player.color}20`,
                       borderColor: player.color,
-                      ringColor: isCurrent ? player.color : undefined
+                      ...(isCurrent && !isWinner ? { boxShadow: `0 0 0 2px ${player.color}` } : {})
                     }}
                   >
                     <div className="flex items-center gap-3">
