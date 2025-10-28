@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
 export function Menu() {
-  const { playerId, setPhase, setRoomCode, setWs, setError } = useGame();
+  const { playerId, setPhase, setRoomCode, setWs, setError, setRoom } = useGame();
   const [playerName, setPlayerName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [isConnecting, setIsConnecting] = useState(false);
@@ -15,7 +15,7 @@ export function Menu() {
     setError(null);
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}`);
+    const ws = new WebSocket(`${protocol}//${window.location.host}/game`);
 
     ws.onopen = () => {
       console.log('WebSocket connected');
@@ -46,6 +46,9 @@ export function Menu() {
         
         if (message.type === 'roomCreated') {
           setRoomCode(message.roomCode);
+          if (message.room) {
+            setRoom(message.room);
+          }
           setPhase('lobby');
           setIsConnecting(false);
         } else if (message.type === 'error') {
@@ -76,6 +79,9 @@ export function Menu() {
         
         if (message.type === 'roomJoined') {
           setRoomCode(message.roomCode);
+          if (message.room) {
+            setRoom(message.room);
+          }
           setPhase('lobby');
           setIsConnecting(false);
         } else if (message.type === 'error') {

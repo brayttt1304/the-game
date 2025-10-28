@@ -28,6 +28,7 @@ interface GameRoom {
 
 const gameRooms = new Map<string, GameRoom>();
 const clientRooms = new Map<WebSocket, string>();
+const clientPlayers = new Map<WebSocket, string>();
 
 const SYMBOLS = ['X', 'O', '△', '☆', '●', '■'];
 const COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
@@ -83,10 +84,18 @@ function broadcastToRoom(roomCode: string, message: any) {
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    if (request.url === '/game') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
 
   wss.on('connection', (ws: WebSocket) => {
-    console.log('Client connected');
+    console.log('Game client connected');
 
     ws.on('message', (data: Buffer) => {
       try {
@@ -106,21 +115,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
               score: 0
             };
 
-            gameRooms.set(roomCode, {
+            const room: GameRoom = {
               code: roomCode,
               players: [player],
               currentPlayerIndex: 0,
               grid: [],
               started: false,
               winner: null
-            });
+            };
 
+            gameRooms.set(roomCode, room);
             clientRooms.set(ws, roomCode);
+            clientPlayers.set(ws, playerId);
 
             ws.send(JSON.stringify({
               type: 'roomCreated',
               roomCode,
-              player
+              player,
+              room
             }));
             break;
           }
@@ -167,11 +179,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
             room.players.push(player);
             clientRooms.set(ws, roomCode);
+            clientPlayers.set(ws, playerId);
 
             ws.send(JSON.stringify({
               type: 'roomJoined',
               roomCode,
-              player
+              player,
+              room
             }));
 
             broadcastToRoom(roomCode, {
@@ -276,9 +290,47 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     ws.on('close', () => {
       const roomCode = clientRooms.get(ws);
-      if (roomCode) {
+      const disconnectedPlayerId = clientPlayers.get(ws);
+      
+      if (roomCode && disconnectedPlayerId) {
         clientRooms.delete(ws);
+        clientPlayers.delete(ws);
         console.log(`Client disconnected from room ${roomCode}`);
+
+        const room = gameRooms.get(roomCode);
+        if (room) {
+          const disconnectedPlayerIndex = room.players.findIndex(p => p.id === disconnectedPlayerId);
+
+          if (disconnectedPlayerIndex !== -1) {
+            const disconnectedPlayer = room.players[disconnectedPlayerIndex];
+            room.players.splice(disconnectedPlayerIndex, 1);
+
+            if (room.currentPlayerIndex > disconnectedPlayerIndex) {
+              room.currentPlayerIndex--;
+            }
+
+            if (room.players.length > 0 && room.currentPlayerIndex >= room.players.length) {
+              room.currentPlayerIndex = 0;
+            }
+
+            if (room.players.length < 2 && room.started) {
+              room.started = false;
+              room.winner = null;
+            }
+
+            console.log(`Player ${disconnectedPlayer.name} removed from room ${roomCode}`);
+
+            broadcastToRoom(roomCode, {
+              type: 'gameState',
+              room
+            });
+
+            if (room.players.length === 0) {
+              gameRooms.delete(roomCode);
+              console.log(`Room ${roomCode} deleted (empty)`);
+            }
+          }
+        }
       }
     });
   });
