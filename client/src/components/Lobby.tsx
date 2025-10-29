@@ -2,10 +2,10 @@ import { useEffect } from 'react';
 import { useGame } from '@/lib/stores/useGame';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Copy, Users } from 'lucide-react';
+import { Copy, Users, LogOut } from 'lucide-react';
 
 export function Lobby() {
-  const { roomCode, room, ws, playerId, setPhase, setRoom, setError } = useGame();
+  const { roomCode, room, ws, playerId, setPhase, setRoom, setError, reset } = useGame();
 
   useEffect(() => {
     if (!ws) return;
@@ -37,6 +37,13 @@ export function Lobby() {
     if (roomCode) {
       navigator.clipboard.writeText(roomCode);
     }
+  };
+
+  const handleLeaveLobby = () => {
+    if (ws) {
+      ws.close();
+    }
+    reset();
   };
 
   const isHost = room?.players[0]?.id === playerId;
@@ -115,6 +122,17 @@ export function Lobby() {
               Waiting for host to start the game...
             </div>
           )}
+
+          <div className="pt-4 border-t">
+            <Button
+              className="w-full"
+              variant="outline"
+              onClick={handleLeaveLobby}
+            >
+              <LogOut className="h-4 w-4 mr-2" />
+              Leave Lobby
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>
