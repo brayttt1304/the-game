@@ -3,18 +3,38 @@ import { useGame } from '@/lib/stores/useGame';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { LogOut, Trophy } from 'lucide-react';
 
 export function Menu() {
-  const { playerId, setPhase, setRoomCode, setWs, setError, setRoom } = useGame();
+  const { playerId, setPhase, setRoomCode, setWs, setError, setRoom, user, stats, logout } = useGame();
   const [playerName, setPlayerName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [isConnecting, setIsConnecting] = useState(false);
   const [turnTimeLimit, setTurnTimeLimit] = useState(60);
   const [joinAsSpectator, setJoinAsSpectator] = useState(false);
 
-  const connectWebSocket = (onOpen: (ws: WebSocket) => void) => {
+  const connectWebSocket = async (onOpen: (ws: WebSocket) => void) => {
     setIsConnecting(true);
     setError(null);
+
+    if (!playerId) {
+      setError('No player ID - please refresh the page');
+      setIsConnecting(false);
+      return;
+    }
+
+    try {
+      await fetch('/api/auth/validate-player', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+      });
+    } catch (error) {
+      console.error('Failed to validate player:', error);
+      setError('Failed to authenticate');
+      setIsConnecting(false);
+      return;
+    }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${protocol}//${window.location.host}/game`);
@@ -40,7 +60,7 @@ export function Menu() {
   };
 
   const handleCreateRoom = () => {
-    const name = playerName.trim() || 'Player';
+    const name = playerName.trim() || user?.username || 'Player';
     
     connectWebSocket((ws) => {
       ws.onmessage = (event) => {
@@ -61,7 +81,6 @@ export function Menu() {
 
       ws.send(JSON.stringify({
         type: 'createRoom',
-        playerId,
         playerName: name,
         turnTimeLimit
       }));
@@ -74,7 +93,7 @@ export function Menu() {
       return;
     }
 
-    const name = playerName.trim() || 'Player';
+    const name = playerName.trim() || user?.username || 'Player';
     
     connectWebSocket((ws) => {
       ws.onmessage = (event) => {
@@ -103,7 +122,6 @@ export function Menu() {
       ws.send(JSON.stringify({
         type: 'joinRoom',
         roomCode: joinCode,
-        playerId,
         playerName: name,
         asSpectator: joinAsSpectator
       }));
@@ -118,6 +136,29 @@ export function Menu() {
           <CardDescription>
             Form squares with your symbols to win!
           </CardDescription>
+          {user && (
+            <div className="mt-4 flex items-center justify-between gap-2 p-3 bg-muted rounded-lg">
+              <div className="flex items-center gap-2">
+                <div className="text-sm font-medium">
+                  Welcome, {user.username}!
+                </div>
+                {stats && (
+                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Trophy className="h-3 w-3" />
+                    {stats.wins}W - {stats.losses}L
+                  </div>
+                )}
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={logout}
+              >
+                <LogOut className="h-3 w-3 mr-1" />
+                Logout
+              </Button>
+            </div>
+          )}
         </CardHeader>
         <CardContent className="space-y-4">
           <div>

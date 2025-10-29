@@ -6,6 +6,7 @@ import {
   gameRooms,
   gameMoves,
   chatMessages,
+  playerStats,
   type User,
   type InsertUser,
   type GameRoom,
@@ -14,6 +15,8 @@ import {
   type InsertGameMove,
   type ChatMessage,
   type InsertChatMessage,
+  type PlayerStats,
+  type InsertPlayerStats,
 } from "@shared/schema";
 
 if (!process.env.DATABASE_URL) {
@@ -42,6 +45,11 @@ export interface IStorage {
   // Chat methods
   getChatMessages(roomCode: string): Promise<ChatMessage[]>;
   addChatMessage(message: InsertChatMessage): Promise<ChatMessage>;
+
+  // Player stats methods
+  getPlayerStats(userId: number): Promise<PlayerStats | undefined>;
+  createPlayerStats(userId: number): Promise<PlayerStats>;
+  updatePlayerStats(userId: number, updates: Partial<Omit<InsertPlayerStats, 'userId'>>): Promise<PlayerStats | undefined>;
 }
 
 export class DbStorage implements IStorage {
@@ -110,6 +118,26 @@ export class DbStorage implements IStorage {
 
   async addChatMessage(message: InsertChatMessage): Promise<ChatMessage> {
     const result = await db.insert(chatMessages).values(message).returning();
+    return result[0];
+  }
+
+  // Player stats methods
+  async getPlayerStats(userId: number): Promise<PlayerStats | undefined> {
+    const result = await db.select().from(playerStats).where(eq(playerStats.userId, userId)).limit(1);
+    return result[0];
+  }
+
+  async createPlayerStats(userId: number): Promise<PlayerStats> {
+    const result = await db.insert(playerStats).values({ userId }).returning();
+    return result[0];
+  }
+
+  async updatePlayerStats(userId: number, updates: Partial<Omit<InsertPlayerStats, 'userId'>>): Promise<PlayerStats | undefined> {
+    const result = await db
+      .update(playerStats)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(playerStats.userId, userId))
+      .returning();
     return result[0];
   }
 }

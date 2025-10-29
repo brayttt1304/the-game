@@ -57,6 +57,16 @@ export const chatMessages = pgTable("chat_messages", {
   timestamp: timestamp("timestamp").notNull().defaultNow(),
 });
 
+export const playerStats = pgTable("player_stats", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id),
+  wins: integer("wins").notNull().default(0),
+  losses: integer("losses").notNull().default(0),
+  gamesPlayed: integer("games_played").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
@@ -70,3 +80,5 @@ export type GameMove = typeof gameMoves.$inferSelect;
 export type InsertGameMove = typeof gameMoves.$inferInsert;
 export type ChatMessage = typeof chatMessages.$inferSelect;
 export type InsertChatMessage = typeof chatMessages.$inferInsert;
+export type PlayerStats = typeof playerStats.$inferSelect;
+export type InsertPlayerStats = typeof playerStats.$inferInsert;

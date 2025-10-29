@@ -1,7 +1,9 @@
-import type { Express } from "express";
+import type { Express, Request } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
+import { getPlayerUserId } from "./auth";
+import type { IncomingMessage } from "http";
 
 interface Player {
   id: string;
@@ -9,6 +11,7 @@ interface Player {
   symbol: string;
   color: string;
   score: number;
+  userId?: number;
 }
 
 interface Cell {
@@ -31,6 +34,7 @@ interface GameRoom {
 const clientRooms = new Map<WebSocket, string>();
 const clientPlayers = new Map<WebSocket, string>();
 const clientIsSpectator = new Map<WebSocket, boolean>();
+const clientAuthorizedPlayerIds = new Map<WebSocket, string>();
 const turnTimers = new Map<string, NodeJS.Timeout>();
 
 const SYMBOLS = ['X', 'O', '△', '☆', '●', '■'];
@@ -182,10 +186,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
-  httpServer.on('upgrade', (request, socket, head) => {
+  function getUserIdForPlayer(playerId: string): number | undefined {
+    return getPlayerUserId(app, playerId);
+  }
+
+  httpServer.on('upgrade', (request: IncomingMessage, socket, head) => {
     if (request.url === '/game') {
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
+      const origin = request.headers.origin;
+      const host = request.headers.host;
+      
+      const allowedOrigins = [
+        `http://${host}`,
+        `https://${host}`,
+        'http://localhost:5000',
+        'https://localhost:5000',
+      ];
+      
+      if (origin && !allowedOrigins.includes(origin)) {
+        console.log(`Rejected WebSocket from origin: ${origin}`);
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      const sessionParser = app.get('sessionParser');
+      
+      sessionParser(request as any, {} as any, () => {
+        const req = request as any;
+        
+        if (!req.session || !req.session.userId || !req.session.playerId) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          clientAuthorizedPlayerIds.set(ws, req.session.playerId);
+          wss.emit('connection', ws, request);
+        });
       });
     }
   });
@@ -200,16 +238,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
         switch (message.type) {
           case 'createRoom': {
             const roomCode = generateRoomCode();
-            const playerId = message.playerId;
+            const playerId = clientAuthorizedPlayerIds.get(ws);
+            if (!playerId) {
+              ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized' }));
+              break;
+            }
             const playerName = message.playerName || 'Player 1';
             const turnTimeLimit = message.turnTimeLimit || 60;
+            const userId = getUserIdForPlayer(playerId);
 
             const player: Player = {
               id: playerId,
               name: playerName,
               symbol: SYMBOLS[0],
               color: COLORS[0],
-              score: 0
+              score: 0,
+              userId
             };
 
             const room: GameRoom = {
@@ -249,9 +293,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
               break;
             }
 
-            const playerId = message.playerId;
+            const playerId = clientAuthorizedPlayerIds.get(ws);
+            if (!playerId) {
+              ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized' }));
+              break;
+            }
             const playerName = message.playerName || `Player ${room.players.length + 1}`;
             const asSpectator = message.asSpectator || false;
+            const userId = getUserIdForPlayer(playerId);
 
             if (asSpectator) {
               clientRooms.set(ws, roomCode);
@@ -295,7 +344,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 name: playerName,
                 symbol: SYMBOLS[playerIndex],
                 color: COLORS[playerIndex],
-                score: 0
+                score: 0,
+                userId
               };
 
               room.players.push(player);
@@ -357,7 +407,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const room = await loadRoomFromDb(roomCode);
             if (!room || !room.started || room.winner) break;
 
-            const { row, col, playerId } = message;
+            const playerId = clientAuthorizedPlayerIds.get(ws);
+            if (!playerId) {
+              ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized' }));
+              break;
+            }
+
+            const { row, col } = message;
             const currentPlayer = room.players[room.currentPlayerIndex];
 
             if (currentPlayer.id !== playerId) {
@@ -403,6 +459,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
             if (squaresCount > 0) {
               room.winner = currentPlayer;
               clearTurnTimer(roomCode);
+
+              for (const player of room.players) {
+                if (player.userId) {
+                  const isWinner = player.id === currentPlayer.id;
+                  let stats = await storage.getPlayerStats(player.userId);
+                  
+                  if (!stats) {
+                    stats = await storage.createPlayerStats(player.userId);
+                  }
+                  
+                  await storage.updatePlayerStats(player.userId, {
+                    wins: stats.wins + (isWinner ? 1 : 0),
+                    losses: stats.losses + (isWinner ? 0 : 1),
+                    gamesPlayed: stats.gamesPlayed + 1,
+                  });
+                }
+              }
             } else {
               room.currentPlayerIndex = (room.currentPlayerIndex + 1) % room.players.length;
               startTurnTimer(roomCode, room);
@@ -504,6 +577,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         clientRooms.delete(ws);
         clientPlayers.delete(ws);
         clientIsSpectator.delete(ws);
+        clientAuthorizedPlayerIds.delete(ws);
         console.log(`Client disconnected from room ${roomCode}`);
 
         if (!wasSpectator) {

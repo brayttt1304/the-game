@@ -51,15 +51,22 @@ Preferred communication style: Simple, everyday language.
 
 **Game Logic & Real-time Communication**
 - WebSocket-based game rooms with unique 6-character alphanumeric codes
-- In-memory game state management using Maps (gameRooms, clientRooms, clientPlayers)
-- Turn-based gameplay with server-side validation
+- Session-authenticated WebSocket connections (validates session during upgrade)
+- Origin header validation to prevent cross-site WebSocket hijacking
+- In-memory game state: gameRooms, clientRooms, clientPlayers, clientAuthorizedPlayerIds
+- Server-authoritative player actions (playerId derived from authenticated session, not client-provided)
+- Turn-based gameplay with server-side validation and adjacency requirement
 - Square detection algorithm for scoring
 - Support for up to 6 players per room with unique symbols and colors
+- Automatic stats updates for authenticated users at game completion
 
-**Session Management**
-- In-memory storage implementation (`MemStorage` class)
-- User management interface (`IStorage`) for potential database integration
-- Player identification using randomly generated client-side IDs
+**Authentication & Session Management**
+- Bcrypt password hashing (10 salt rounds) for secure credential storage
+- Express-session with PostgreSQL-backed session store (connect-pg-simple)
+- Session cookies: httpOnly, secure (production), sameSite: 'lax' for CSRF protection
+- Server-authoritative player identity: playerId generated server-side and stored in session
+- WebSocket authentication: session validation during upgrade with Origin header checks
+- Required environment variable: SESSION_SECRET (server fails to start if missing)
 
 **Development Tooling**
 - Vite middleware integration in development mode
@@ -76,20 +83,27 @@ Preferred communication style: Simple, everyday language.
 - Migration system with schema defined in `shared/schema.ts`
 
 **Schema Design**
-- Users table with id (serial primary key), username (unique), and password fields
+- Users table: id (serial), username (unique), password (bcrypt hashed)
+- PlayerStats table: userId (foreign key), wins, losses, gamesPlayed
+- Session table: auto-created by connect-pg-simple for persistent sessions
 - Zod schema validation for user input via drizzle-zod integration
 - Shared schema between client and server for type consistency
 
 **Storage Strategy**
-- Currently using in-memory storage for game state (ephemeral)
-- Database configured for user authentication/persistence
-- Game rooms and active sessions stored in-memory Maps
-- No persistence of game history or active game state to database
+- In-memory storage for active game rooms (ephemeral)
+- PostgreSQL for user accounts, sessions, and player statistics (persistent)
+- Stats tracking: wins/losses updated at game end for authenticated users
+- Lazy stats creation: player stats row created on first game completion if missing
+- PlayerId→userId mapping validated against session to prevent impersonation
 
 ### External Dependencies
 
+**Required Environment Variables**
+- SESSION_SECRET: Cryptographic secret for session cookie signing (mandatory, no default)
+- DATABASE_URL: PostgreSQL connection string (auto-configured on Replit)
+
 **Third-Party Services**
-- Neon Database: Serverless PostgreSQL hosting (configured via DATABASE_URL environment variable)
+- Neon Database: Serverless PostgreSQL hosting for user data and sessions
 
 **Core Libraries**
 - Express: Web application framework

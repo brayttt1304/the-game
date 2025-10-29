@@ -45,8 +45,7 @@ export function GameBoard() {
     ws.send(JSON.stringify({
       type: 'placeSymbol',
       row,
-      col,
-      playerId
+      col
     }));
   };
 
